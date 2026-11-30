@@ -294,22 +294,26 @@
       const st = { bold: true, squeeze: CU ? SQ : Math.max(SQ, 0.72) }; // letters stay close to normal width
       const kR = emph === 'wholesale' ? 0.82 : 1, kW = emph === 'retail' ? 0.82 : 1;
       const rows = [R.r && { r: R.r, k: kR, right: false }, R.w && { r: R.w, k: kW, right: !!R.r }].filter(Boolean);
-      const barMin = Math.max(minBar, inH * 0.36), lg = mm(0.4);
-      const room = inH - barMin - mm(0.6);
-      const T = Math.max(mm(2.5), Math.min(inH * [0.4, 0.46, 0.52, 0.57, 0.62][lvl], room));
+      const lg = mm(0.4);
+      // the barcode keeps this much height: with Custom only the scannable minimum (your sizes decide the rest);
+      // otherwise a share of the label that gets smaller at bigger Rate sizes
+      const barKeep = CU ? minBar : Math.max(minBar, inH * [0.44, 0.4, 0.36, 0.32, 0.28][lvl]);
+      const room = inH - barKeep - mm(0.6);
       let fits = [];
       if (rows.length && CU) {
-        // custom: each rate at its own size; all a little smaller if together they leave the barcode too short
+        // custom: each rate at its own size; when together they don't fit, the bigger one gives way first, then both
         const hs = rows.map(x => want(x.r)), gaps = (rows.length - 1) * lg;
-        // too tall together: the bigger one gives way first, then both
         if (hs.length > 1 && hs[0] + hs[1] + gaps > room) { const big = hs[0] >= hs[1] ? 0 : 1; hs[big] = Math.max(hs[1 - big], room - gaps - hs[1 - big]); }
         const tot = hs.reduce((a, b) => a + b, 0) + gaps;
         const k = tot > room ? Math.max(0.1, (room - gaps) / (tot - gaps)) : 1;
         fits = rows.map((x, i) => be.fit(runsOf(x.r), avW, hs[i] * k, st));
       } else if (rows.length) {
-        const unit = (T - (rows.length - 1) * lg) / rows.reduce((a, x) => a + x.k, 0);
+        // auto: the rates fill the label like the original labels — both the same size, as big as the room and the
+        // label width allow; height they can't use goes to the barcode, so nothing is left empty
+        const gaps = (rows.length - 1) * lg, ks = rows.reduce((a, x) => a + x.k, 0);
+        const cap = rows.map(x => be.fit(runsOf(x.r), avW, 1e6, st).h / x.k); // tallest across the full width
+        const unit = Math.max(mm(2), Math.min((room - gaps) / ks, ...cap));
         fits = rows.map(x => be.fit(runsOf(x.r), avW, unit * x.k, st));
-        if (rows.length > 1 && kR === kW && Math.abs(fits[0].h - fits[1].h) > 0.5) { const hh = Math.min(fits[0].h, fits[1].h); fits = rows.map(x => be.fit(runsOf(x.r), avW, hh, st)); }
       }
       const blockH = fits.reduce((a, f) => a + f.h, 0) + Math.max(0, fits.length - 1) * lg;
       let y = H - vpad - blockH;

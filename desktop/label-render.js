@@ -13,7 +13,9 @@ function sizeOf(s) {
   const w = Math.max(15, num(s.label_w, 50)), h = Math.max(10, num(s.label_h, 25));
   const gap = across > 1 ? Math.max(0, num(s.label_gap, 2)) : 0;
   const dpi = String(s.label_dpi) === '300' ? 300 : 203;
-  return { w, h, across, gap, shift: num(s.label_shift, 0), pageW: across * w + (across - 1) * gap, dpi, dpm: dpi / 25.4 };
+  // vshift: move the print down (mm; minus = up), for printers that print a little high or low on the label
+  const vshift = Math.max(-5, Math.min(5, num(s.label_vshift, 0)));
+  return { w, h, across, gap, shift: num(s.label_shift, 0), vshift, pageW: across * w + (across - 1) * gap, dpi, dpm: dpi / 25.4 };
 }
 function symbology(code) {
   const c = String(code);
@@ -136,7 +138,7 @@ function svgLabels(entries, s) {
       const L = one(it);
       // each label starts on a whole printer dot, counted from the edge of the roll
       const left = Math.round((sz.shift + i * (sz.w + sz.gap)) * sz.dpm) / sz.dpm;
-      return `<svg style="left:${left.toFixed(4)}mm;width:${(L.wD / sz.dpm).toFixed(4)}mm;height:${(L.hD / sz.dpm).toFixed(4)}mm" viewBox="0 0 ${L.wD} ${L.hD}" shape-rendering="crispEdges" fill="#000" xmlns="http://www.w3.org/2000/svg">${L.svg}</svg>`;
+      return `<svg style="left:${left.toFixed(4)}mm;top:${sz.vshift.toFixed(2)}mm;width:${(L.wD / sz.dpm).toFixed(4)}mm;height:${(L.hD / sz.dpm).toFixed(4)}mm" viewBox="0 0 ${L.wD} ${L.hD}" shape-rendering="crispEdges" fill="#000" xmlns="http://www.w3.org/2000/svg">${L.svg}</svg>`;
     }).join('')}</div>`).join('')}</body></html>`;
   return { html, count: list.length };
 }
@@ -199,7 +201,7 @@ function tsplLabels(entries, s) {
   };
   const out = [
     `SIZE ${sz.pageW.toFixed(1)} mm,${sz.h.toFixed(1)} mm`, `GAP ${vgap} mm,0 mm`, `DIRECTION ${s.label_flip === '1' ? 0 : 1}`,
-    'REFERENCE 0,0', 'OFFSET 0 mm', 'SET TEAR ON', `DENSITY ${Math.max(0, Math.min(15, parseInt(s.label_density, 10) || 10))}`, 'SPEED 3',
+    'REFERENCE 0,0', 'OFFSET 0 mm', ...(sz.vshift ? [`SHIFT ${Math.round(sz.vshift * sz.dpm)}`] : []), 'SET TEAR ON', `DENSITY ${Math.max(0, Math.min(15, parseInt(s.label_density, 10) || 10))}`, 'SPEED 3',
   ];
   const cache = new Map();
   const cmds = it => {

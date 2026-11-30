@@ -55,6 +55,7 @@ const DEFAULTS = {
   label_density: '10',
   label_gap: '2',
   label_shift: '0',
+  label_vshift: '0', // move the print down (mm, minus = up): for printers that print a little high or low
   label_bar: '',
   label_sizes: '',
   label_size: '',
@@ -83,7 +84,7 @@ const DEFAULTS = {
 };
 const SHARED_LABEL = ['wcode_prefix', 'wcode_mult', 'label_layout', 'label_style', 'label_shop', 'label_price', 'label_wcode', 'label_rate_size', 'label_text_mm'];
 const EDITABLE = new Set(['shop_name', 'shop_address', 'shop_phone', 'gstin', 'footer', 'printer', 'paper', 'print_margin', 'font_size',
-  'auto_print', 'copies', 'bill_prefix', 'next_bill', 'label_printer', 'label_w', 'label_h', 'label_price', 'label_dpi', 'label_bar', 'label_across', 'label_gap', 'label_shift', 'label_mode', 'label_vgap', 'label_flip', 'label_density', 'label_wcode', 'label_show_logo', 'label_logo_invert', 'label_rate_size', 'label_text_mm', 'label_style', 'label_layout', 'label_shop', 'print_from_phones', 'bill_format', 'a4_printer', 'pdf_format', 'wa_mode', 'invoice_terms', 'wcode_prefix', 'wcode_mult', 'low_stock', 'backup_extra']);
+  'auto_print', 'copies', 'bill_prefix', 'next_bill', 'label_printer', 'label_w', 'label_h', 'label_price', 'label_dpi', 'label_bar', 'label_across', 'label_gap', 'label_shift', 'label_vshift', 'label_mode', 'label_vgap', 'label_flip', 'label_density', 'label_wcode', 'label_show_logo', 'label_logo_invert', 'label_rate_size', 'label_text_mm', 'label_style', 'label_layout', 'label_shop', 'print_from_phones', 'bill_format', 'a4_printer', 'pdf_format', 'wa_mode', 'invoice_terms', 'wcode_prefix', 'wcode_mult', 'low_stock', 'backup_extra']);
 
 class Store {
   constructor(file) {
@@ -198,7 +199,7 @@ class Store {
     if (!z) throw new Error('That label size no longer exists.');
     this.db.transaction(() => {
       this.setSetting('label_w', z.w); this.setSetting('label_h', z.h); this.setSetting('label_across', z.across);
-      this.setSetting('label_gap', z.gap ?? ''); this.setSetting('label_vgap', z.vgap ?? ''); this.setSetting('label_shift', z.shift ?? '');
+      this.setSetting('label_gap', z.gap ?? ''); this.setSetting('label_vgap', z.vgap ?? ''); this.setSetting('label_shift', z.shift ?? ''); this.setSetting('label_vshift', z.vshift ?? '');
       this.setSetting('label_size', z.id);
     })();
     return this.getSettings();
@@ -227,7 +228,7 @@ class Store {
     const list = this.labelSizes(), id = this.getSetting('label_size');
     const z = list.find(x => x.id === id); if (!z) return;
     const g = k => this.getSetting(k);
-    Object.assign(z, { w: +g('label_w') || z.w, h: +g('label_h') || z.h, across: +g('label_across') || 1, gap: g('label_gap'), vgap: g('label_vgap'), shift: g('label_shift') });
+    Object.assign(z, { w: +g('label_w') || z.w, h: +g('label_h') || z.h, across: +g('label_across') || 1, gap: g('label_gap'), vgap: g('label_vgap'), shift: g('label_shift'), vshift: g('label_vshift') });
     this.setSetting('label_sizes', JSON.stringify(list));
   }
   setLabelLogo(png, bits) {
