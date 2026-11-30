@@ -66,12 +66,20 @@ function opts(s, sz) {
   return {
     wD: Math.round(sz.w * sz.dpm), hD: Math.round(sz.h * sz.dpm), dpm: sz.dpm,
     layout: /^[A-I]$/.test(s.label_layout || '') ? s.label_layout : 'A', emph: s.label_style || 'both',
-    rateScale: LL.rateSize(parseInt(s.label_rate_size, 10) || 100).v / 100,
+    rateScale: LL.rateSize(parseInt(s.label_rate_size, 10) || 100).v / 100, sizes: sizesOf(s.label_text_mm),
     showRetail: s.label_price !== '0', showWholesale: s.label_wcode !== '0',
     prefix: s.wcode_prefix ?? 'NRRL', mult: s.wcode_mult, shop: s.label_shop || 'NRRL',
     logo: !!(s.label_logo && s.label_show_logo !== '0'),
   };
 }
+// custom text sizes, saved as "retail,wholesale,name" in mm ("" = automatic). Accepts that text or {r, w, n}.
+function sizesText(v) {
+  if (v == null || v === '') return '';
+  const a = typeof v === 'object' ? [v.r, v.w, v.n] : String(v).split(',');
+  const n = [0, 1, 2].map(i => { const x = Math.round((parseFloat(a[i]) || 0) * 10) / 10; return Math.max(0, Math.min(40, x)); });
+  return n.some(x => x > 0) ? n.join(',') : '';
+}
+const sizesOf = v => { const t = sizesText(v); if (!t) return null; const [r, w, n] = t.split(',').map(Number); return { r, w, n }; };
 function expand(entries) {
   const list = [];
   for (const { item, count } of entries) {
@@ -233,4 +241,4 @@ function svgLabel(item, s) {
   return `<svg viewBox="0 0 ${L.wD} ${L.hD}" width="${L.wD}" height="${L.hD}" fill="#000" xmlns="http://www.w3.org/2000/svg"><rect width="${L.wD}" height="${L.hD}" fill="#fff"/>${L.svg}</svg>`;
 }
 
-module.exports = { svgLabels, svgLabel, tsplLabels, sizeOf, bars, LL, _svgBackend: (s, sz) => svgBackend(s, sz), _opts: (s, sz) => opts(s, sz) };
+module.exports = { svgLabels, svgLabel, tsplLabels, sizeOf, bars, LL, sizesText, sizesOf, _svgBackend: (s, sz) => svgBackend(s, sz), _opts: (s, sz) => opts(s, sz) };

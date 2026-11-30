@@ -1149,6 +1149,11 @@ let lblShared = LS.get('lblShared', {});
 async function loadLabelSettings() {
   try { const r = await api('counter_label_settings', { p_token: S.token }); if (r && typeof r === 'object') { lblShared = r; LS.set('lblShared', r); } } catch (e) {}
 }
+// "retail,wholesale,name" in mm → { r, w, n } (null when empty)
+function sizesFromText(t) {
+  const a = String(t || '').split(',').map(x => Math.max(0, Math.min(40, parseFloat(x) || 0)));
+  return a.some(x => x > 0) ? { r: a[0] || 0, w: a[1] || 0, n: a[2] || 0 } : null;
+}
 function labelPrefs() {
   const sh = lblShared || {};
   const rs = parseInt(sh.label_rate_size, 10);
@@ -1159,10 +1164,12 @@ function labelPrefs() {
     // what to show and how big the rates are: this phone's own choice, else the laptop's
     showRetail: LS.get('lblShowR', sh.label_price !== '0'), showWholesale: LS.get('lblShowW', sh.label_wcode !== '0'),
     rateScale: (+LS.get('lblRate', rs >= 70 && rs <= 300 ? rs : 100)) / 100, shop: sh.label_shop || 'NRRL',
+    // text sizes set by hand (Custom), in mm: this phone's own, else the laptop's; null = use Rate size
+    sizes: LS.get('lblSizes', sizesFromText(sh.label_text_mm)),
   };
 }
 // one label as a black-and-white picture, exactly the label's size in printer dots, using the shared layouts
-function labelCanvas(it, size, prefs) {
+function labelCanvas(it, size, prefs, withSizes) {
   const [wmm, hmm] = LABEL_SIZES[size] || ((/^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(size) || []).slice(1).map(Number).filter(v => v > 0).length === 2 ? size.split('x').map(Number) : LABEL_SIZES['50x25']);
   const W = wmm * DOT, H = hmm * DOT;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -1180,7 +1187,11 @@ function labelCanvas(it, size, prefs) {
     },
   };
   const P = prefs || labelPrefs();
-  const els = NrrlLabels.layout(it, { wD: W, hD: H, dpm: DOT, ...P }, be);
+  const LO = { wD: W, hD: H, dpm: DOT, ...P };
+  const els = NrrlLabels.layout(it, LO, be);
+  // how big the texts came out (mm) and the largest each can be here: for the Custom size controls
+  let got = null, max = null;
+  if (withSizes) { got = NrrlLabels.measure(els, DOT); const cur = P.sizes || { r: got.r, w: got.w, n: got.n }; max = NrrlLabels.maxSizes(it, { ...LO, sizes: cur }, be, cur); }
   const rrect = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r); g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h); g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r); g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y); g.closePath(); };
   let barcodeOk = false;
   for (const e of els) {
@@ -1199,7 +1210,7 @@ function labelCanvas(it, size, prefs) {
   const im = g.getImageData(0, 0, W, H), d = im.data;
   for (let i = 0; i < d.length; i += 4) { const v = d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11 < 150 ? 0 : 255; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
   g.putImageData(im, 0, 0);
-  return { cv, wmm, hmm, fits: barcodeOk };
+  return { cv, wmm, hmm, fits: barcodeOk, got, max };
 }
 async function shareLabels(it, size, copies, prefs) {
   const { cv, wmm, hmm } = labelCanvas(it, size, prefs);
@@ -1240,7 +1251,14 @@ function openLabelSheet(it, opts = {}) {
 
     <div class="lsec">
       <div class="lrow"><span class="lbl">Rate size</span><b class="lval" id="lRateName"></b></div>
-      <div class="rsz" role="radiogroup" aria-label="Rate size" id="lRate">${sizes.map((r, i) => `<button type="button" role="radio" data-v="${r.v}" aria-label="${r.name}"><span class="g" style="font-size:${(0.85 + i * 0.28).toFixed(2)}rem">₹</span><small>${short[r.name] || r.name}</small></button>`).join('')}</div>
+      <div class="rsz" role="radiogroup" aria-label="Rate size" id="lRate">${sizes.map((r, i) => `<button type="button" role="radio" data-v="${r.v}" aria-label="${r.name}"><span class="g" style="font-size:${(0.85 + i * 0.28).toFixed(2)}rem">₹</span><small>${short[r.name] || r.name}</small></button>`).join('')}<button type="button" role="radio" id="lCustomBtn" aria-label="Custom sizes"><span class="g" aria-hidden="true" style="font-size:1.35rem">⇕</span><small>Custom</small></button></div>
+      <div class="lcustom" id="lCustom" hidden>
+        ${[['r', 'Retail rate', 20], ['w', 'Wholesale code', 20], ['n', 'Item name', 10]].map(([k, l, mx]) => `<div class="lsz" data-k="${k}">
+          <div class="lszt"><span>${l}</span><b class="lszv num"></b></div>
+          <div class="lszc"><button type="button" class="qb" data-step="-0.5" aria-label="${l} smaller">−</button><input type="range" min="1.5" max="${mx}" step="0.5" aria-label="${l} size in mm"><button type="button" class="qb" data-step="0.5" aria-label="${l} bigger">+</button></div>
+          <small class="lszh"></small></div>`).join('')}
+        <p class="hint" id="lBarInfo" style="margin:2px 0 0"></p>
+      </div>
     </div>
 
     <div class="lsec">
@@ -1280,33 +1298,53 @@ function openLabelSheet(it, opts = {}) {
     </div>
     <p class="hint" style="margin-top:10px" id="lPcHint">Checking for a laptop printer…</p>`, opts.onClose);
 
-  const save = () => { LS.set('lblLayout', P.layout); LS.set('lblEmph', P.emph); LS.set('lblShowR', P.showRetail); LS.set('lblShowW', P.showWholesale); LS.set('lblRate', Math.round(P.rateScale * 100)); };
+  const save = () => { LS.set('lblLayout', P.layout); LS.set('lblEmph', P.emph); LS.set('lblShowR', P.showRetail); LS.set('lblShowW', P.showWholesale); LS.set('lblRate', Math.round(P.rateScale * 100)); LS.set('lblSizes', P.sizes || null); };
   let thumbKey = '';
   const draw = () => {
-    const { cv, fits } = labelCanvas(it, size, P); cv.className = 'lblcv'; const p = $('#lPrev', d); p.innerHTML = ''; p.appendChild(cv);
+    const { cv, fits, got, max } = labelCanvas(it, size, P, !!P.sizes); cv.className = 'lblcv'; const p = $('#lPrev', d); p.innerHTML = ''; p.appendChild(cv);
+    // Custom: the three size controls, what each printed at, and the largest that fits
+    $('#lCustomBtn', d).setAttribute('aria-checked', !!P.sizes);
+    $('#lCustom', d).hidden = !P.sizes;
+    if (P.sizes) {
+      $$('#lCustom .lsz', d).forEach(row => {
+        const k = row.dataset.k, want = +P.sizes[k] || 0, g = got ? got[k] : 0, mx = max ? max[k] : 0;
+        row.hidden = (k === 'r' && !(P.showRetail && both.r)) || (k === 'w' && !(P.showWholesale && both.w)) || (k === 'n' && P.layout === 'I');
+        $('input', row).value = want || 1.5; $('.lszv', row).textContent = want ? want.toFixed(1) + ' mm' : 'auto';
+        const capped = g && want > g + 0.15, h = $('.lszh', row);
+        h.textContent = capped ? `Prints at ${g.toFixed(1)} mm — largest that fits with the other sizes: ${mx.toFixed(1)} mm` : (mx ? `Up to ${mx.toFixed(1)} mm fits` : '');
+        h.classList.toggle('warn', !!capped);
+      });
+      $('#lBarInfo', d).textContent = got && got.bar ? `Barcode: ${got.bar.toFixed(1)} mm tall. It gets the height the texts leave, never less than 4.5 mm, so it always scans.` : '';
+    }
     const f = $('#lFit', d); f.hidden = fits; f.textContent = fits ? '' : `Code ${it.code} is too long for this label size. Use a wider label, or give the item a short code (New code).`;
     const [w, h] = (LABEL_SIZES[size] || size.split('x').map(Number));
     $('#lCap', d).textContent = `${w} × ${h} mm${pc && pcSize && +pcSize.across > 1 ? ` · ${+pcSize.across} across on the roll` : ''}`;
     // the controls show the current choices
     const rsNow = NL.rateSize(P.rateScale);
-    $$('#lRate button', d).forEach(b => b.setAttribute('aria-checked', +b.dataset.v === rsNow.v));
-    $('#lRateName', d).textContent = rsNow.name;
+    $$('#lRate [data-v]', d).forEach(b => b.setAttribute('aria-checked', !P.sizes && +b.dataset.v === rsNow.v));
+    $('#lRateName', d).textContent = P.sizes ? 'Custom' : rsNow.name;
     $('#lShowR', d).setAttribute('aria-pressed', !!P.showRetail && !!both.r);
     $('#lShowW', d).setAttribute('aria-pressed', !!P.showWholesale && !!both.w);
     const two = P.showRetail && P.showWholesale && both.r && both.w;
-    $('#lEmphWrap', d).hidden = !two;
+    $('#lEmphWrap', d).hidden = !two || !!P.sizes; // with Custom the sizes say which is bigger
     $$('#lEmph button', d).forEach(b => b.setAttribute('aria-pressed', b.dataset.e === P.emph));
     $$('#lLayout button', d).forEach(b => b.setAttribute('aria-checked', b.dataset.l === P.layout));
     $('#lLayoutName', d).textContent = (NL.LAYOUTS.find(x => x[0] === P.layout) || ['', ''])[1];
     // small pictures of every design, with the same choices (only redrawn when something they show changed)
-    const key = JSON.stringify([size, P.emph, P.showRetail, P.showWholesale, P.rateScale]);
+    const key = JSON.stringify([size, P.emph, P.showRetail, P.showWholesale, P.rateScale, P.sizes]);
     if (key !== thumbKey) {
       thumbKey = key;
       $$('#lLayout button', d).forEach(b => { const t = labelCanvas(it, size, { ...P, layout: b.dataset.l }).cv; t.className = 'tcv'; const c = $('.tc', b); c.innerHTML = ''; c.appendChild(t); });
     }
   };
   const change = fn => { fn(); save(); draw(); };
-  $('#lRate', d).addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) change(() => { P.rateScale = +b.dataset.v / 100; }); });
+  $('#lRate', d).addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) change(() => { P.rateScale = +b.dataset.v / 100; P.sizes = null; }); });
+  // Custom: start from the sizes the label has now, so nothing jumps
+  $('#lCustomBtn', d).addEventListener('click', () => { if (P.sizes) return; const g = labelCanvas(it, size, P, true).got || {}; change(() => { P.sizes = { r: g.r || 5, w: g.w || 4, n: g.n || 3 }; }); });
+  let dragT = 0;
+  const setSize = (k, v) => { P.sizes = { ...P.sizes, [k]: Math.max(1.5, Math.min(k === 'n' ? 10 : 20, Math.round(v * 2) / 2)) }; save(); clearTimeout(dragT); dragT = setTimeout(draw, 40); };
+  $('#lCustom', d).addEventListener('input', e => { const row = e.target.closest('.lsz'); if (row && e.target.type === 'range') { setSize(row.dataset.k, +e.target.value); $('.lszv', row).textContent = (+e.target.value).toFixed(1) + ' mm'; } });
+  $('#lCustom', d).addEventListener('click', e => { const b = e.target.closest('[data-step]'); if (!b) return; const k = b.closest('.lsz').dataset.k; setSize(k, (+P.sizes[k] || 0) + +b.dataset.step); });
   $('#lShowR', d).addEventListener('click', () => change(() => { P.showRetail = !P.showRetail; if (!P.showRetail && !P.showWholesale && both.w) P.showWholesale = true; }));
   $('#lShowW', d).addEventListener('click', () => change(() => { P.showWholesale = !P.showWholesale; if (!P.showRetail && !P.showWholesale && both.r) P.showRetail = true; }));
   $('#lEmph', d).addEventListener('click', e => { const b = e.target.closest('[data-e]'); if (b) change(() => { P.emph = b.dataset.e; }); });
@@ -1358,7 +1396,7 @@ function openLabelSheet(it, opts = {}) {
     const btn = $('#lPcGo', d), st = $('#lPcState', d);
     btn.disabled = true; st.className = 'hint lstate'; st.textContent = 'Sending…';
     let job;
-    try { job = await api('counter_print_send', { p_token: S.token, p_device: pc.device_id, p_items: [{ code: it.code, count: copies }], p_opts: { size_id: pcSize.id, layout: P.layout, emph: P.emph, retail: !!P.showRetail, wholesale: !!P.showWholesale, rate: Math.round(P.rateScale * 100) } }); }
+    try { job = await api('counter_print_send', { p_token: S.token, p_device: pc.device_id, p_items: [{ code: it.code, count: copies }], p_opts: { size_id: pcSize.id, layout: P.layout, emph: P.emph, retail: !!P.showRetail, wholesale: !!P.showWholesale, rate: Math.round(P.rateScale * 100), ...(P.sizes ? { sizes: { r: +P.sizes.r || 0, w: +P.sizes.w || 0, n: +P.sizes.n || 0 } } : {}) } }); }
     catch (e) { st.className = 'hint lstate bad'; st.textContent = e.message; btn.disabled = false; return; }
     const t0 = Date.now();
     const poll = async () => {

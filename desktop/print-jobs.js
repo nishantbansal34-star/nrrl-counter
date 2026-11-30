@@ -29,6 +29,9 @@ function createPrintJobs({ getStore, printLabels, notify, syncNow }) {
     if (job.opts && typeof job.opts.retail === 'boolean') s.label_price = job.opts.retail ? '1' : '0';
     if (job.opts && typeof job.opts.wholesale === 'boolean') s.label_wcode = job.opts.wholesale ? '1' : '0';
     if (job.opts && +job.opts.rate >= 70 && +job.opts.rate <= 300) s.label_rate_size = String(Math.round(+job.opts.rate));
+    // sizes set by hand on the phone (Custom); a job with a Rate size and no custom sizes uses Rate size
+    if (job.opts && job.opts.sizes && typeof job.opts.sizes === 'object') s.label_text_mm = require('./label-render').sizesText(job.opts.sizes);
+    else if (job.opts && job.opts.rate) s.label_text_mm = '';
     const entries = (job.items || []).map(x => ({ item: st.getItem(String(x.code)), code: x.code, count: +x.count || 0 }));
     const missing = entries.filter(e => !e.item || !e.item.active).map(e => e.code);
     if (missing.length) throw Object.assign(new Error(`Not on this laptop yet: ${missing.join(', ')}. Try again in a minute.`), { missing: true });

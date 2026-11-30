@@ -68,7 +68,7 @@ begin
     where p.accepts and p.printer <> '' and not v.revoked and p.seen_at > now() - interval '2 minutes'), '[]'::json);
 end $$;
 
--- p_items: [{code, count}]; p_opts: {size_id, layout, emph}
+-- p_items: [{code, count}]; p_opts: {size_id, layout, emph, retail, wholesale, rate, sizes:{r,w,n}}
 create or replace function public.counter_print_send(p_token text, p_device uuid, p_items jsonb, p_opts jsonb) returns json
 language plpgsql security definer set search_path = '' as $$
 declare s counter.staff; total int; jid bigint;
@@ -86,7 +86,12 @@ begin
           jsonb_build_object('size_id', left(coalesce(p_opts->>'size_id', ''), 20), 'layout', left(coalesce(p_opts->>'layout', ''), 2), 'emph', left(coalesce(p_opts->>'emph', ''), 12))
             || case when jsonb_typeof(p_opts->'retail') = 'boolean' then jsonb_build_object('retail', p_opts->'retail') else '{}'::jsonb end
             || case when jsonb_typeof(p_opts->'wholesale') = 'boolean' then jsonb_build_object('wholesale', p_opts->'wholesale') else '{}'::jsonb end
-            || case when jsonb_typeof(p_opts->'rate') = 'number' then jsonb_build_object('rate', least(greatest((p_opts->>'rate')::numeric, 70), 300)) else '{}'::jsonb end,
+            || case when jsonb_typeof(p_opts->'rate') = 'number' then jsonb_build_object('rate', least(greatest((p_opts->>'rate')::numeric, 70), 300)) else '{}'::jsonb end
+            -- sizes set by hand on the phone (Custom), in mm: retail, wholesale, name (0 = automatic)
+            || case when jsonb_typeof(p_opts->'sizes') = 'object' then jsonb_build_object('sizes', jsonb_build_object(
+                 'r', case when jsonb_typeof(p_opts->'sizes'->'r') = 'number' then least(greatest((p_opts->'sizes'->>'r')::numeric, 0), 40) else 0 end,
+                 'w', case when jsonb_typeof(p_opts->'sizes'->'w') = 'number' then least(greatest((p_opts->'sizes'->>'w')::numeric, 0), 40) else 0 end,
+                 'n', case when jsonb_typeof(p_opts->'sizes'->'n') = 'number' then least(greatest((p_opts->'sizes'->>'n')::numeric, 0), 40) else 0 end)) else '{}'::jsonb end,
           total)
   returning print_jobs.id into jid;
   return json_build_object('id', jid);

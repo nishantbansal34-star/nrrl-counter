@@ -258,7 +258,7 @@ table.grid tr.warnrow td:nth-child(3) { color: var(--bad); font-weight: 600; }
 .lcrow { display: flex; flex-direction: column; gap: 6px; }
 .lcrow[hidden] { display: none; }
 .lcrow .lbl { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.rsz { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; max-width: 560px; }
+.rsz { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; max-width: 660px; }
 .rsz button { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; height: 62px; padding: 4px 2px 7px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--surface); color: var(--fg); cursor: pointer; }
 .rsz button .g { font-weight: 800; line-height: 1; }
 .rsz button small { font-size: 11px; font-weight: 700; color: var(--muted); }
@@ -276,3 +276,14 @@ table.grid tr.warnrow td:nth-child(3) { color: var(--bad); font-weight: 600; }
 .lthumbs small { font-size: 11px; font-weight: 700; color: var(--muted); text-align: center; line-height: 1.25; }
 .lthumbs button[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .lthumbs button[aria-checked="true"] small { color: var(--accent); }
+
+.rsz .g.cust { font-size: 22px; }
+.lcustom { display: flex; flex-direction: column; gap: 6px; background: var(--sunk); border-radius: 10px; padding: 10px 12px; margin-top: 4px; }
+.lcustom[hidden], .lsz[hidden] { display: none; }
+.lsz { display: grid; grid-template-columns: 130px 32px 1fr 32px 70px; align-items: center; gap: 8px; }
+.lsz .lszl { font-weight: 700; }
+.lsz .lszb { height: 32px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-weight: 800; font-size: 16px; cursor: pointer; color: var(--fg); }
+.lsz input[type=range] { width: 100%; accent-color: var(--accent); }
+.lsz .lszv { text-align: right; }
+.lsz .lszh { grid-column: 3 / -1; color: var(--muted); font-size: 12px; margin-top: -4px; }
+.lsz .lszh.warn { color: var(--warn, #b86e00); font-weight: 700; }

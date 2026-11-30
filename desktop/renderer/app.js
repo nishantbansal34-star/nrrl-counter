@@ -927,8 +927,18 @@ function labelChoices(it) {
   const rTxt = it && +it.retail > 0 ? `₹${+it.retail}` : '', wTxt = it && +it.wholesale > 0 ? `${pre}${Math.round(+it.wholesale * mult * 100) / 100}` : '';
   return `<div class="lchoices w">
     <div class="lcrow"><span class="lbl">Rate size</span>
-      <div class="rsz" role="radiogroup" aria-label="Rate size" data-for="lRate">${RATE_SIZES.map(([k, l], i) => `<button type="button" role="radio" data-v="${k}" aria-checked="${k === rs}"><span class="g" style="font-size:${13 + i * 5}px">₹</span><small>${l}</small></button>`).join('')}</div>
-      <input type="hidden" id="lRate" value="${rs}"></div>
+      <div class="rsz" role="radiogroup" aria-label="Rate size" data-for="lRate">${RATE_SIZES.map(([k, l], i) => `<button type="button" role="radio" data-v="${k}" aria-checked="${k === rs && !s.label_text_mm}"><span class="g" style="font-size:${13 + i * 5}px">₹</span><small>${l}</small></button>`).join('')}<button type="button" role="radio" id="lCustomBtn" aria-checked="${!!s.label_text_mm}"><span class="g cust" aria-hidden="true">⇕</span><small>Custom</small></button></div>
+      <input type="hidden" id="lRate" value="${rs}"><input type="hidden" id="lTextMm" value="${esc(s.label_text_mm || '')}">
+      <div class="lcustom" id="lCustom" hidden>
+        ${[['r', 'Retail rate', 20], ['w', 'Wholesale code', 20], ['n', 'Item name', 10]].map(([k, l, max]) => `<div class="lsz" data-k="${k}">
+          <span class="lszl">${l}</span>
+          <button type="button" class="lszb" data-step="-0.5" aria-label="${l} smaller">−</button>
+          <input type="range" min="1.5" max="${max}" step="0.5" aria-label="${l} size in mm">
+          <button type="button" class="lszb" data-step="0.5" aria-label="${l} bigger">+</button>
+          <b class="lszv num"></b>
+          <small class="lszh"></small></div>`).join('')}
+        <p class="muted small" id="lBarInfo"></p>
+      </div></div>
     <div class="lcrow"><span class="lbl">On the label</span>
       <div class="lchips">
         <label class="lchip"><input type="checkbox" id="lRetail" ${s.label_price !== '0' ? 'checked' : ''}><span>Retail rate${rTxt ? `<small>${esc(rTxt)}</small>` : ''}</span></label>
@@ -944,10 +954,51 @@ function labelChoices(it) {
   </div>`;
 }
 function wireLabelChoices(m, code) {
+  const custom = () => !!$('#lTextMm', m).value;
+  const sizes = () => { const [r, w, n] = ($('#lTextMm', m).value || '0,0,0').split(',').map(Number); return { r: r || 0, w: w || 0, n: n || 0 }; };
   const sync = () => {
-    $('#lStyleRow', m).hidden = !($('#lRetail', m).checked && $('#lWs', m).checked);
-    m.querySelectorAll('.lchoices [data-for]').forEach(g => { const v = $('#' + g.dataset.for, m).value; g.querySelectorAll('[data-v]').forEach(b => b.setAttribute(b.hasAttribute('role') ? 'aria-checked' : 'aria-pressed', b.dataset.v === v)); });
+    $('#lStyleRow', m).hidden = custom() || !($('#lRetail', m).checked && $('#lWs', m).checked);
+    m.querySelectorAll('.lchoices [data-for]').forEach(g => { const v = $('#' + g.dataset.for, m).value; g.querySelectorAll('[data-v]').forEach(b => b.setAttribute(b.hasAttribute('role') ? 'aria-checked' : 'aria-pressed', b.dataset.v === v && !(g.dataset.for === 'lRate' && custom()))); });
+    $('#lCustomBtn', m).setAttribute('aria-checked', custom());
+    $('#lCustom', m).hidden = !custom();
+    if (custom()) {
+      const z = sizes();
+      m.querySelectorAll('.lsz').forEach(row => {
+        const k = row.dataset.k;
+        row.hidden = (k === 'r' && !$('#lRetail', m).checked) || (k === 'w' && !$('#lWs', m).checked) || (k === 'n' && $('#lLayout', m).value === 'I');
+        $('input', row).value = z[k] || 1.5; $('.lszv', row).textContent = (z[k] || 0).toFixed(1) + ' mm';
+      });
+    }
   };
+  // how big things came out, and the largest that fits: shown next to the custom-size controls
+  let mseq = 0;
+  const measure = async () => {
+    if (!custom()) return;
+    const n = ++mseq;
+    let r; try { r = await rpc('print.labelMeasure', code || '', showOpts(m)); } catch (e) { return; }
+    if (n !== mseq) return;
+    const z = sizes();
+    m.querySelectorAll('.lsz').forEach(row => {
+      const k = row.dataset.k, h = $('.lszh', row);
+      const capped = z[k] > (r.got[k] || 0) + 0.15 && r.got[k] > 0;
+      h.textContent = capped ? `prints at ${r.got[k].toFixed(1)} mm · largest that fits with the other sizes: ${r.max[k].toFixed(1)} mm` : (r.max[k] ? `up to ${r.max[k].toFixed(1)} mm fits` : '');
+      h.classList.toggle('warn', capped);
+    });
+    $('#lBarInfo', m).textContent = r.got.bar ? `Barcode ${r.got.bar.toFixed(1)} mm tall — it gets whatever height the texts leave (never less than 4.5 mm, so it always scans).` : '';
+  };
+  const setSizes = z => { $('#lTextMm', m).value = [z.r, z.w, z.n].map(v => Math.max(0, Math.round(v * 10) / 10)).join(','); };
+  let st = 0;
+  const changed = () => { sync(); clearTimeout(st); st = setTimeout(() => { $('#lTextMm', m).dispatchEvent(new Event('change', { bubbles: true })); }, 120); };
+  $('#lCustomBtn', m).addEventListener('click', async () => {
+    if (custom()) return;
+    // start from the sizes the label has now, so nothing jumps
+    let r = null; try { r = await rpc('print.labelMeasure', code || '', showOpts(m)); } catch (e) {}
+    const g = r ? r.got : { r: 5, w: 4, n: 3 };
+    setSizes({ r: g.r || 5, w: g.w || 4, n: g.n || 3 });
+    sync(); $('#lTextMm', m).dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  $('#lCustom', m).addEventListener('input', e => { const row = e.target.closest('.lsz'); if (!row || e.target.type !== 'range') return; setSizes({ ...sizes(), [row.dataset.k]: +e.target.value }); changed(); });
+  $('#lCustom', m).addEventListener('click', e => { const b = e.target.closest('.lszb'); if (!b) return; const k = b.closest('.lsz').dataset.k, z = sizes(); z[k] = Math.max(1.5, Math.min(k === 'n' ? 10 : 20, (z[k] || 0) + +b.dataset.step)); setSizes(z); changed(); });
   let seq = 0;
   const designs = async () => {
     const n = ++seq;
@@ -960,16 +1011,17 @@ function wireLabelChoices(m, code) {
   m.querySelector('.lchoices').addEventListener('click', e => {
     const b = e.target.closest('[data-for] [data-v]'); if (!b) return;
     const inp = $('#' + b.closest('[data-for]').dataset.for, m);
-    if (inp.value === b.dataset.v) return;
+    if (inp.value === b.dataset.v && !(inp.id === 'lRate' && custom())) return;
+    if (inp.id === 'lRate') $('#lTextMm', m).value = ''; // a Rate size turns Custom off
     inp.value = b.dataset.v; inp.dispatchEvent(new Event('change', { bubbles: true }));
   });
   m.querySelector('.lchoices').addEventListener('change', e => {
     // never both off: switching one off when the other is off switches the other on
     if (e.target.id === 'lRetail' && !e.target.checked && !$('#lWs', m).checked) $('#lWs', m).checked = true;
     if (e.target.id === 'lWs' && !e.target.checked && !$('#lRetail', m).checked) $('#lRetail', m).checked = true;
-    sync(); if (e.target.id !== 'lLayout') designs();
+    sync(); if (e.target.id !== 'lLayout') designs(); measure();
   });
-  sync(); designs();
+  sync(); designs(); measure();
 }
 const logoTick = () => S.settings.label_logo ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="lLogo" ${S.settings.label_show_logo !== '0' ? 'checked' : ''}> Show logo</label>` : '';
 async function openLabels(it, keepCount) {
@@ -1012,7 +1064,7 @@ async function openLabels(it, keepCount) {
   };
   prev();
   wireLabelChoices(m, it.code);
-  m.addEventListener('change', e => { if (e.target.closest('#lLayout,#lStyle,#lRate,#lRetail,#lWs,#lLogo')) prev(); });
+  m.addEventListener('change', e => { if (e.target.closest('#lLayout,#lStyle,#lRate,#lTextMm,#lRetail,#lWs,#lLogo')) prev(); });
   $('#lShort', m)?.addEventListener('click', async () => {
     if (!(await requirePerm('edit', 'Changing an item code needs the owner'))) return;
     try {
@@ -1036,7 +1088,7 @@ async function openLabels(it, keepCount) {
   $('#lGo', m).addEventListener('click', go);
   $('#lCount', m).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
 }
-const showOpts = m => ({ retail: $('#lRetail', m).checked, wholesale: $('#lWs', m).checked, ...($('#lLogo', m) ? { logo: $('#lLogo', m).checked } : {}), ...($('#lRate', m) ? { rateSize: $('#lRate', m).value } : {}), ...($('#lStyle', m) ? { style: $('#lStyle', m).value } : {}), ...($('#lLayout', m) ? { layout: $('#lLayout', m).value } : {}) });
+const showOpts = m => ({ ...($('#lTextMm', m) ? { sizes: $('#lTextMm', m).value } : {}), retail: $('#lRetail', m).checked, wholesale: $('#lWs', m).checked, ...($('#lLogo', m) ? { logo: $('#lLogo', m).checked } : {}), ...($('#lRate', m) ? { rateSize: $('#lRate', m).value } : {}), ...($('#lStyle', m) ? { style: $('#lStyle', m).value } : {}), ...($('#lLayout', m) ? { layout: $('#lLayout', m).value } : {}) });
 async function openLabelList() {
   if (!(await requirePerm('labels', 'Printing labels is switched off for you'))) return;
   const across = Math.max(1, parseInt(S.settings.label_across, 10) || 1), chips = await sizeChips();
@@ -1857,7 +1909,7 @@ async function renderSettings() {
         <label class="f w" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="s_print_from_phones" ${s.print_from_phones !== '0' ? 'checked' : ''}> <span style="text-transform:none;letter-spacing:0;font-size:14px;color:var(--fg);font-weight:500">Print labels sent from phones on this laptop’s label printer</span></label>
         <p class="muted small w" id="pjState"></p>
         <label class="f"><span>Rate size on labels</span>${rateSel('s_label_rate_size', s.label_rate_size)}</label>
-        <p class="muted small" style="align-self:end">Bigger rates are easier to read; the barcode gets a little shorter. Use <b>Preview one row</b> to check.</p>
+        <p class="muted small" style="align-self:end">${s.label_text_mm ? `<b>Custom text sizes are on</b> (retail ${esc(s.label_text_mm.split(',')[0])} mm, wholesale ${esc(s.label_text_mm.split(',')[1])} mm, name ${+s.label_text_mm.split(',')[2] ? esc(s.label_text_mm.split(',')[2]) + ' mm' : 'automatic'}). Change them in the label print window under Rate size → Custom; choosing a Rate size there turns them off.` : 'Bigger rates are easier to read; the barcode gets a little shorter. Use <b>Preview one row</b> to check. For exact sizes, choose <b>Custom</b> in the label print window.'}</p>
         <label class="f"><span>Wholesale code starts with</span><input type="text" id="s_wcode_prefix" value="${esc(s.wcode_prefix ?? 'NRRL')}"></label>
         <label class="f"><span>Wholesale code = wholesale rate ×</span><input type="number" step="any" id="s_wcode_mult" value="${esc(s.wcode_mult || '2')}"></label>
         <p class="muted small w" id="wcodeEx"></p>

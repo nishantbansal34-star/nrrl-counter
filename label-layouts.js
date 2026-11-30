@@ -75,10 +75,19 @@
   }
 
   /* --- the layouts ---
-     L = { wD, hD, dpm, layout, emph, rateScale, showRetail, showWholesale, prefix, mult, shop, logo }
+     L = { wD, hD, dpm, layout, emph, rateScale, sizes, showRetail, showWholesale, prefix, mult, shop, logo }
+     sizes: { r, w, n } in mm, chosen by hand (Custom); they replace Rate size and "Bigger rate" 
      be = backend: fit(runs, maxW, maxH, style), barcode(code, maxW, maxH, {wide}) → {w,h,…} | null, logo(maxW, maxH) → {w,h} | null */
   const rateHeight = els => { const t = els.filter(e => e.rate); return t.length ? Math.min(...t.map(e => e.fit.h)) : 0; };
+  // custom sizes chosen by hand, in mm: { r: retail rate, w: wholesale code, n: item name } (0 = automatic)
+  const customOf = L => {
+    const z = L && L.sizes; if (!z) return null;
+    const v = k => Math.max(0, Math.min(40, +z[k] || 0));
+    const c = { r: v('r'), w: v('w'), n: v('n') };
+    return c.r || c.w || c.n ? c : null;
+  };
   function layout(item, L, be) {
+    if (customOf(L)) return layoutOne(item, L, be);
     const els = layoutOne(item, L, be);
     const i = RATE_SIZES.indexOf(rateSize(L.rateScale));
     if (i > 0) {
@@ -91,18 +100,29 @@
     const out = [], W = L.wD, H = L.hD, mm = v => Math.round(v * L.dpm);
     // 1.8 mm from the sides and 1.1 mm from top and bottom: printers can shift the print about a millimetre
     const pad = mm(1.8), vpad = mm(1.1), gap = mm(1), avW = W - 2 * pad, inH = H - 2 * vpad;
-    const RS = rateSize(L.rateScale), lvl = RATE_SIZES.indexOf(RS);
-    const SQ = RS.squeeze, BIG = { bold: true, squeeze: SQ };
+    const CU = customOf(L); // sizes chosen by hand
+    const RS = CU ? RATE_SIZES[4] : rateSize(L.rateScale), lvl = RATE_SIZES.indexOf(RS);
+    const SQ = CU ? 0.7 : RS.squeeze, BIG = { bold: true, squeeze: SQ };
     const R = rates(item, L);
     const emph = L.emph === 'retail' || L.emph === 'wholesale' ? L.emph : 'both';
     let list = [R.r, R.w].filter(Boolean);
     if (emph === 'wholesale') list = [R.w, R.r].filter(Boolean);
-    const ratio = emph === 'both' || list.length < 2 ? 1 : 0.78; // the other rate, when one is bigger
+    let ratio = emph === 'both' || list.length < 2 ? 1 : 0.78; // the other rate, when one is bigger
+    // custom: the size asked for each rate (mm → dots); the bigger one leads, the other is in proportion
+    const want = x => x ? mm(x.k === 'r' ? (CU.r || CU.w || 5) : (CU.w || CU.r || 5)) : 0;
+    let hP = 0;
+    if (CU && list.length) {
+      list.sort((a, b) => want(b) - want(a));
+      hP = want(list[0]);
+      ratio = list.length > 1 ? Math.max(0.2, want(list[1]) / hP) : 1;
+    }
     const text = (fit, x, y, extra) => { out.push({ kind: 'text', x: Math.round(x), y: Math.round(y), fit, ...(extra || {}) }); return fit; };
     const col = c => c ? { color: c } : null;
-    const rt = c => c ? { color: c, rate: true } : { rate: true }; // rate text (tests and the size check use it)
+    // rate text, and which rate it is (the size checks and the custom-size controls use it)
+    const rt = (c, k) => ({ ...(c ? { color: c } : {}), rate: true, ...(k ? { which: k } : {}) });
     const minBar = Math.max(mm(4.5), Math.min(mm(9), inH * 0.22)); // never shorter than this: it must scan
-    const NAME_MAX = Math.max(mm(2.4), Math.min(mm(6), H * 0.14)), NAME_MIN = mm(2.5);
+    let NAME_MAX = Math.max(mm(2.4), Math.min(mm(6), H * 0.14)), NAME_MIN = mm(2.5);
+    if (CU && CU.n) NAME_MAX = NAME_MIN = Math.max(mm(1.5), Math.min(mm(CU.n), inH * 0.45));
     const CODE_H = Math.max(mm(1.5), Math.min(mm(3), H * 0.08));
 
     // a long name gets a little smaller (not below 80% of its row), then is cut with "…"
@@ -124,7 +144,7 @@
         if (lg) { out.push({ kind: 'logo', x, y: Math.round(y), w: lg.w, h: lg.h, item: lg }); x += lg.w + gap; }
       }
       const f = fitName(item.name, x1 - x, h);
-      text(f, x, y + Math.max(0, (h - f.h) / 2));
+      text(f, x, y + Math.max(0, (h - f.h) / 2), { name: true });
     }
     function codeText(y, h, x0, x1, align) {
       const f = be.fit([[String(item.code), 1]], x1 - x0, h, { mono: true });
@@ -142,10 +162,12 @@
        Returns { h, rows, draw(x, y, color) } — rows: 1 when side by side, 2 when stacked. */
     function ratesBlock(maxH, width, cols, inner) {
       inner = inner || 0;
+      // custom: when the bigger rate has to give way, the smaller one keeps the size asked for
+      if (CU && list.length > 1) ratio = Math.min(1, Math.max(0.2, want(list[1]) / Math.max(1, maxH - inner * 2)));
       if (!list.length || maxH <= 0) return { h: 0, score: 0, draw() {} };
       if (list.length === 1) {
         const a = be.fit(runsOf(list[0]), width - inner * 2, maxH - inner * 2, BIG);
-        return { h: a.h + inner * 2, score: a.h, rows: 1, fits: [a], draw(x, y, c) { text(a, x + (width - a.w) / 2, y + inner, rt(c)); } };
+        return { h: a.h + inner * 2, score: a.h, rows: 1, fits: [a], draw(x, y, c) { text(a, x + (width - a.w) / 2, y + inner, rt(c, list[0].k)); } };
       }
       const cand = [];
       // side by side
@@ -178,28 +200,31 @@
       // one under the other, full width
       {
         const lg = Math.max(1, mm(0.5)) + (inner ? mm(0.4) : 0);
-        const lineH = (maxH - lg - inner * 4) / (1 + ratio);
+        // custom: maxH is the size of the bigger rate, so each line keeps its asked size
+        const lineH = CU ? maxH - inner * 2 : (maxH - lg - inner * 4) / (1 + ratio);
         let a = be.fit(runsOf(list[0]), width - inner * 2, lineH, BIG), b = be.fit(runsOf(list[1]), width - inner * 2, lineH * ratio, BIG);
         if (ratio === 1 && Math.abs(a.h - b.h) > 0.5) { const hh = Math.min(a.h, b.h); a = be.fit(runsOf(list[0]), width - inner * 2, hh, BIG); b = be.fit(runsOf(list[1]), width - inner * 2, hh, BIG); }
         cand.push({ h: a.h + b.h + lg + inner * 4, rows: 2, score: Math.min(a.h, b.h / ratio), fits: [a, b], lg });
       }
-      // stacking costs a line: only worth it when the rates get clearly bigger
-      cand.sort((p, q) => (q.score * (q.rows === 1 ? 1.12 : 1)) - (p.score * (p.rows === 1 ? 1.12 : 1)));
+      // stacking costs a line: only worth it when the rates get clearly bigger (custom: when one line can't
+      // give the sizes asked for)
+      const pref = CU ? 1.03 : 1.12;
+      cand.sort((p, q) => (q.score * (q.rows === 1 ? pref : 1)) - (p.score * (p.rows === 1 ? pref : 1)));
       const c = cand[0];
       const [a, b] = c.fits;
       return {
         h: c.h, score: c.score, rows: c.rows, fits: c.fits, colW: c.colW,
         draw(x, y, color) {
           if (c.rows === 1 && cols) {
-            [a, b].forEach((f, i) => text(f, x + i * (c.colW + gap * 2) + (c.colW - f.w) / 2, y + (c.h - f.h) / 2, rt(color)));
+            [a, b].forEach((f, i) => text(f, x + i * (c.colW + gap * 2) + (c.colW - f.w) / 2, y + (c.h - f.h) / 2, rt(color, list[i].k)));
           } else if (c.rows === 1) {
             // left one and right one, on the same baseline
             const baseY = y + c.h - Math.max(a.h - a.base, b.h - b.base);
-            text(a, x, baseY - a.base, rt(color));
-            text(b, x + width - b.w, baseY - b.base, rt(color));
+            text(a, x, baseY - a.base, rt(color, list[0].k));
+            text(b, x + width - b.w, baseY - b.base, rt(color, list[1].k));
           } else {
-            text(a, x + (width - a.w) / 2 * (inner ? 1 : 0), y + inner, rt(color));
-            text(b, inner ? x + (width - b.w) / 2 : x + width - b.w, y + a.h + c.lg + inner * 3, rt(color));
+            text(a, x + (width - a.w) / 2 * (inner ? 1 : 0), y + inner, rt(color, list[0].k));
+            text(b, inner ? x + (width - b.w) / 2 : x + width - b.w, y + a.h + c.lg + inner * 3, rt(color, list[1].k));
           }
         },
       };
@@ -213,10 +238,16 @@
       for (const f of [0.4, 0.45, 0.5, 0.55]) { if (be.barcode(item.code, Math.round(avW * f), H)) { lw = Math.round(avW * f); break; } }
       if (!lw || !list.length) return layoutOne(item, { ...L, layout: 'A' }, be);
       const rx = pad + lw + gap * 2, rw = W - pad - rx;
-      const each = [0.34, 0.4, 0.45, 0.48, 0.5][lvl] * inH;
-      const fits = list.map((x, i) => be.fit(runsOf(x), rw, each * (i ? ratio : 1), BIG));
-      if (fits.some(f => f.h < H * 0.13)) return layoutOne(item, { ...L, layout: 'A' }, be); // rates too small this way: use A
-      const nameH = Math.min(NAME_MAX, Math.max(NAME_MIN, inH * 0.16));
+      let each = CU ? hP : [0.34, 0.4, 0.45, 0.48, 0.5][lvl] * inH;
+      let sec = list.length > 1 ? (CU ? want(list[1]) : each * ratio) : 0;
+      if (CU) {
+        const g2 = (list.length - 1) * mm(1.2);
+        if (each + sec + g2 > inH) each = Math.max(sec, inH - sec - g2); // the bigger one gives way first
+        if (each + sec + g2 > inH) { const k = (inH - g2) / (each + sec); each *= k; sec *= k; }
+      }
+      const fits = list.map((x, i) => be.fit(runsOf(x), rw, i ? sec : each, BIG));
+      if (!CU && fits.some(f => f.h < H * 0.13)) return layoutOne(item, { ...L, layout: 'A' }, be); // rates too small this way: use A
+      const nameH = CU && CU.n ? NAME_MAX : Math.min(NAME_MAX, Math.max(NAME_MIN, inH * 0.16));
       const codeH = CODE_H;
       const bTop = vpad + nameH + mm(0.5), bBot = H - vpad - codeH - mm(0.4);
       if (bBot - bTop < minBar) return layoutOne(item, { ...L, layout: 'A' }, be);
@@ -226,7 +257,7 @@
       out.push({ kind: 'line', x: pad + lw + gap, y: vpad, w: Math.max(1, mm(0.25)), h: inH });
       const tot = fits.reduce((a, f) => a + f.h, 0) + (fits.length - 1) * mm(1.2);
       let y = vpad + (inH - tot) / 2;
-      fits.forEach(f => { text(f, rx + (rw - f.w) / 2, y, rt()); y += f.h + mm(1.2); });
+      fits.forEach((f, i) => { text(f, rx + (rw - f.w) / 2, y, rt('', list[i].k)); y += f.h + mm(1.2); });
       return out;
     }
 
@@ -235,11 +266,13 @@
       let codeLine = !R.batch;
       const leftW = Math.round(avW * (R.batch ? (R.r ? 0.56 : 0) : 1));
       const roomFor = (rowH, nameH) => inH - nameH - mm(0.5) - rowH - mm(0.6) - (codeLine ? CODE_H + mm(0.3) : 0);
-      let nameH = NAME_MAX, rowH = inH * RS.share;
+      // custom: the retail rate's size, or room for the two code lines at the wholesale size
+      let nameH = NAME_MAX, rowH = CU ? Math.max(R.r ? mm(CU.r || CU.w || 5) : 0, R.batch ? mm(CU.w || CU.r || 5) / 0.58 : 0) : inH * RS.share;
       if (roomFor(rowH, nameH) < minBar && lvl >= 3) codeLine = false; // Huge / Biggest: the small code goes first
       if (roomFor(rowH, nameH) < minBar) nameH = NAME_MIN;
       if (roomFor(rowH, nameH) < minBar) rowH = Math.max(mm(2), inH - nameH - mm(0.5) - mm(0.6) - (codeLine ? CODE_H + mm(0.3) : 0) - minBar);
-      const main = R.r ? be.fit(runsOf(R.r), leftW || avW, rowH, BIG) : null;
+      const shrink = CU ? Math.min(1, rowH / Math.max(R.r ? mm(CU.r || CU.w || 5) : 0, R.batch ? mm(CU.w || CU.r || 5) / 0.58 : 0, 1)) : 1;
+      const main = R.r ? be.fit(runsOf(R.r), leftW || avW, CU ? mm(CU.r || CU.w || 5) * shrink : rowH, BIG) : null;
       const lines = R.batch ? [String(item.code), R.batch] : [];
       const rightW = avW - leftW - (leftW ? gap * 2 : 0), lgap = mm(0.3);
       const lf = lines.map((t, i) => be.fit([[t, 1]], rightW, (rowH - lgap) * (i ? 0.58 : 0.42), { mono: true, bold: true, squeeze: Math.max(0.75, SQ) }));
@@ -249,22 +282,31 @@
       const bTop = vpad + nameH + mm(0.5), bBot = yB - mm(0.6) - (codeLine ? CODE_H + mm(0.3) : 0);
       barcodeAt(pad, bTop, W - pad, bBot);
       if (codeLine) codeText(bBot + mm(0.3), CODE_H, pad, W - pad);
-      if (main) text(main, pad, yB + blockH - main.h, rt());
+      if (main) text(main, pad, yB + blockH - main.h, rt('', 'r'));
       let y = yB + blockH - lf.reduce((a, f) => a + f.h, 0) - (lf.length > 1 ? lgap : 0);
-      lf.forEach((f, i) => { text(f, W - pad - f.w, y, i ? rt() : null); y = Math.ceil(y + f.h + lgap); });
+      lf.forEach((f, i) => { text(f, W - pad - f.w, y, i ? rt('', 'w') : null); y = Math.ceil(y + f.h + lgap); });
       return out;
     }
 
     /* I: a big barcode across the top (easy to scan), then the rates one under the other in normal-width
        letters: retail on the left, the wholesale code under it on the right. No name, no small code. */
     if (kind === 'I') {
-      const st = { bold: true, squeeze: Math.max(SQ, 0.72) }; // letters stay close to normal width
+      const st = { bold: true, squeeze: CU ? SQ : Math.max(SQ, 0.72) }; // letters stay close to normal width
       const kR = emph === 'wholesale' ? 0.82 : 1, kW = emph === 'retail' ? 0.82 : 1;
       const rows = [R.r && { r: R.r, k: kR, right: false }, R.w && { r: R.w, k: kW, right: !!R.r }].filter(Boolean);
       const barMin = Math.max(minBar, inH * 0.36), lg = mm(0.4);
-      const T = Math.max(mm(2.5), Math.min(inH * [0.4, 0.46, 0.52, 0.57, 0.62][lvl], inH - barMin - mm(0.6)));
+      const room = inH - barMin - mm(0.6);
+      const T = Math.max(mm(2.5), Math.min(inH * [0.4, 0.46, 0.52, 0.57, 0.62][lvl], room));
       let fits = [];
-      if (rows.length) {
+      if (rows.length && CU) {
+        // custom: each rate at its own size; all a little smaller if together they leave the barcode too short
+        const hs = rows.map(x => want(x.r)), gaps = (rows.length - 1) * lg;
+        // too tall together: the bigger one gives way first, then both
+        if (hs.length > 1 && hs[0] + hs[1] + gaps > room) { const big = hs[0] >= hs[1] ? 0 : 1; hs[big] = Math.max(hs[1 - big], room - gaps - hs[1 - big]); }
+        const tot = hs.reduce((a, b) => a + b, 0) + gaps;
+        const k = tot > room ? Math.max(0.1, (room - gaps) / (tot - gaps)) : 1;
+        fits = rows.map((x, i) => be.fit(runsOf(x.r), avW, hs[i] * k, st));
+      } else if (rows.length) {
         const unit = (T - (rows.length - 1) * lg) / rows.reduce((a, x) => a + x.k, 0);
         fits = rows.map(x => be.fit(runsOf(x.r), avW, unit * x.k, st));
         if (rows.length > 1 && kR === kW && Math.abs(fits[0].h - fits[1].h) > 0.5) { const hh = Math.min(fits[0].h, fits[1].h); fits = rows.map(x => be.fit(runsOf(x.r), avW, hh, st)); }
@@ -275,7 +317,7 @@
       barcodeAt(mm(1.4), vpad, W - mm(1.4), y - mm(0.6), null, true);
       fits.forEach((f, i) => {
         const x = rows.length === 1 ? pad + (avW - f.w) / 2 : rows[i].right ? W - pad - f.w : pad;
-        text(f, x, y, rt()); y += f.h + lg;
+        text(f, x, y, rt('', rows[i].r.k)); y += f.h + lg;
       });
       return out;
     }
@@ -286,18 +328,18 @@
     const inner = kind === 'E' ? mm(0.7) : 0;
     const stripPad = kind === 'C' ? mm(0.8) : 0;
     const rateW = kind === 'C' ? W - 2 * pad : avW;
-    const nameFull = kind === 'H' ? 0 : NAME_MAX, nameSmall = kind === 'H' ? 0 : NAME_MIN;
+    const nameFull = kind === 'H' ? 0 : NAME_MAX, nameSmall = kind === 'H' ? 0 : (CU && CU.n ? NAME_MAX : NAME_MIN);
     // what can give way so the rates get bigger: at Huge and Biggest the small code under the barcode first
     const plans = lvl >= 3
       ? [[nameFull, CODE_H], [nameFull, 0], [nameSmall, 0]]
       : [[nameFull, CODE_H], [nameSmall, CODE_H], [nameSmall, mm(1.5)]];
     const tryWith = (want, nameH, codeH) => {
-      const b = ratesBlock(want, rateW, cols, inner);
+      const b = ratesBlock(want + (CU ? inner * 2 : 0), rateW, cols, inner); // custom: the box goes round the asked size
       const bh = b.h + (kind === 'C' && b.h ? stripPad * 2 : 0) + (kind === 'B' && b.h ? mm(0.7) : 0);
       const fixed = (kind === 'H' ? bandH - vpad + mm(0.6) : nameH + mm(0.5)) + (codeH ? codeH + mm(0.3) : 0) + mm(0.6) + bh - (kind === 'C' ? vpad : 0);
       return { blk: b, blkH: bh, nameH, codeH, ok: inH - fixed >= minBar };
     };
-    const target = inH * RS.share;
+    const target = CU ? hP : inH * RS.share;
     let got = null;
     for (const [nh, ch] of plans) { const t = tryWith(target, nh, ch); if (t.ok) { got = t; break; } }
     if (!got) {
@@ -326,7 +368,7 @@
       const sf = be.fit([[String(L.shop || 'NRRL'), 1]], avW * 0.4, bandH - mm(0.9), { bold: true });
       text(sf, pad, (bandH - sf.h) / 2, col('white'));
       const nf = fitName(item.name, avW - sf.w - gap * 2, bandH - mm(0.9));
-      text(nf, W - pad - nf.w, (bandH - nf.h) / 2, col('white'));
+      text(nf, W - pad - nf.w, (bandH - nf.h) / 2, { color: 'white', name: true });
       y0 = bandH + mm(0.6);
     } else {
       nameRow(y0, nameH, pad, W - pad);
@@ -354,14 +396,14 @@
           list.forEach((r, i) => {
             const x = pad + i * (blk.colW + gap * 2), filled = r.k === 'w', f = fits[i];
             out.push({ kind: 'rect', x, y: Math.round(rateY), w: blk.colW, h: Math.round(blk.h), fill: filled, stroke: Math.max(1, mm(0.3)), r: mm(0.8) });
-            text(f, x + (blk.colW - f.w) / 2, rateY + (blk.h - f.h) / 2, rt(filled ? 'white' : ''));
+            text(f, x + (blk.colW - f.w) / 2, rateY + (blk.h - f.h) / 2, rt(filled ? 'white' : '', r.k));
           });
         } else {
           let y = rateY;
           list.forEach((r, i) => {
             const f = fits[i], filled = r.k === 'w', h = f.h + inner * 2;
             out.push({ kind: 'rect', x: pad, y: Math.round(y), w: avW, h: Math.round(h), fill: filled, stroke: Math.max(1, mm(0.3)), r: mm(0.8) });
-            text(f, pad + (avW - f.w) / 2, y + inner, rt(filled ? 'white' : ''));
+            text(f, pad + (avW - f.w) / 2, y + inner, rt(filled ? 'white' : '', r.k));
             y += h + mm(0.5);
           });
         }
@@ -370,7 +412,20 @@
     return out;
   }
 
-  const api = { LAYOUTS, EMPHASIS, RATE_SIZES, rateSize, rateHeight, layout, rates, smoothFit, unitShort, plain };
+  /* How big things came out, in mm: { r, w, n, bar } (0 when not on the label). The custom-size controls
+     show it, and with sizes asked far too big it gives the biggest that fit (maxSizes). */
+  function measure(els, dpm) {
+    const r = k => { const t = els.filter(e => e.kind === 'text' && e.which === k); return t.length ? Math.round(Math.max(...t.map(e => e.fit.h)) / dpm * 10) / 10 : 0; };
+    const n = els.filter(e => e.kind === 'text' && e.name), b = els.filter(e => e.kind === 'barcode');
+    return { r: r('r'), w: r('w'), n: n.length ? Math.round(n[0].fit.h / dpm * 10) / 10 : 0, bar: b.length ? Math.round(b[0].h / dpm * 10) / 10 : 0 };
+  }
+  // the biggest each text can be on this label (the others kept as they are)
+  function maxSizes(item, L, be, cur) {
+    const out = {};
+    for (const k of ['r', 'w', 'n']) out[k] = measure(layoutOne(item, { ...L, sizes: { ...cur, [k]: 40 } }, be), L.dpm)[k];
+    return out;
+  }
+  const api = { LAYOUTS, EMPHASIS, RATE_SIZES, rateSize, rateHeight, layout, rates, smoothFit, unitShort, plain, measure, maxSizes, customOf };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.NrrlLabels = api;
 })(typeof window !== 'undefined' ? window : this);

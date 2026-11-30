@@ -8,7 +8,7 @@ declare k text;
 begin
   perform counter.dev(p_key);
   for k in select jsonb_object_keys(p_settings) loop
-    if k in ('wcode_prefix','wcode_mult','label_layout','label_style','label_shop','label_price','label_wcode','label_rate_size') then
+    if k in ('wcode_prefix','wcode_mult','label_layout','label_style','label_shop','label_price','label_wcode','label_rate_size','label_text_mm') then
       insert into counter.app_settings(key, value, updated_at) values (k, left(coalesce(p_settings->>k, ''), 40), now())
       on conflict (key) do update set value = excluded.value, updated_at = now();
     end if;
