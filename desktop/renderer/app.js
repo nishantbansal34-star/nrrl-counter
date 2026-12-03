@@ -965,7 +965,7 @@ function wireLabelChoices(m, code) {
       const z = sizes();
       m.querySelectorAll('.lsz').forEach(row => {
         const k = row.dataset.k;
-        row.hidden = (k === 'r' && !$('#lRetail', m).checked) || (k === 'w' && !$('#lWs', m).checked) || (k === 'n' && $('#lLayout', m).value === 'I');
+        row.hidden = (k === 'r' && !$('#lRetail', m).checked) || (k === 'w' && !$('#lWs', m).checked);
         $('input', row).value = z[k] || 1.5; $('.lszv', row).textContent = (z[k] || 0).toFixed(1) + ' mm';
       });
     }

@@ -1308,7 +1308,7 @@ function openLabelSheet(it, opts = {}) {
     if (P.sizes) {
       $$('#lCustom .lsz', d).forEach(row => {
         const k = row.dataset.k, want = +P.sizes[k] || 0, g = got ? got[k] : 0, mx = max ? max[k] : 0;
-        row.hidden = (k === 'r' && !(P.showRetail && both.r)) || (k === 'w' && !(P.showWholesale && both.w)) || (k === 'n' && P.layout === 'I');
+        row.hidden = (k === 'r' && !(P.showRetail && both.r)) || (k === 'w' && !(P.showWholesale && both.w));
         $('input', row).value = want || 1.5; $('.lszv', row).textContent = want ? want.toFixed(1) + ' mm' : 'auto';
         const capped = g && want > g + 0.15, h = $('.lszh', row);
         h.textContent = capped ? `Prints at ${g.toFixed(1)} mm — largest that fits with the other sizes: ${mx.toFixed(1)} mm` : (mx ? `Up to ${mx.toFixed(1)} mm fits` : '');

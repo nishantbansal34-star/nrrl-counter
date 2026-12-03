@@ -289,8 +289,45 @@
     }
 
     /* I: a big barcode across the top (easy to scan), then the rates one under the other in normal-width
-       letters: retail on the left, the wholesale code under it on the right. No name, no small code. */
+       letters: retail on the left, the wholesale code under it on the right. The item name goes in the space
+       the retail rate leaves on its line. No small code. */
     if (kind === 'I') {
+      // the name in a free space (x0…x1, height h): one line, or two when that makes it bigger; left out
+      // when the space is too small to read
+      const nameBeside = (x0, x1, y0, h) => {
+        const w = x1 - x0, least = mm(1.8);
+        if (w < mm(6) || h < least) return;
+        const st = { bold: true, squeeze: 0.86 };
+        const maxH = Math.min(h, CU && CU.n ? mm(CU.n) : h * 0.72);
+        const name = String(item.name).trim();
+        const one = be.fit([[name, 1]], w, maxH, st);
+        const words = name.split(/\s+/);
+        let two = null;
+        if (words.length > 1) {
+          // split into two lines as even as possible
+          let best = null;
+          for (let k = 1; k < words.length; k++) {
+            const a = words.slice(0, k).join(' '), b = words.slice(k).join(' ');
+            const d = Math.abs(a.length - b.length); if (!best || d < best.d) best = { a, b, d };
+          }
+          const lh = Math.min(maxH, (h - mm(0.3)) / 2);
+          const fa = be.fit([[best.a, 1]], w, lh, st), fb = be.fit([[best.b, 1]], w, lh, st);
+          two = { fa, fb, h: Math.min(fa.h, fb.h) };
+        }
+        if (two && two.h > one.h * 1.15 && two.h >= least) {
+          const fa = be.fit([[two.fa.parts[0].t, 1]], w, two.h, st), fb = be.fit([[two.fb.parts[0].t, 1]], w, two.h, st);
+          const top = y0 + (h - (fa.h + fb.h + mm(0.3))) / 2;
+          text(fa, x1 - fa.w, top, { name: true }); text(fb, x1 - fb.w, top + fa.h + mm(0.3), { name: true });
+        } else if (one.h >= least) {
+          text(one, x1 - one.w, y0 + (h - one.h) / 2, { name: true });
+        } else {
+          // too long even small: cut it short with …
+          const f = fitName(name, w, Math.max(least, maxH));
+          const kept = f.parts.map(q => q.t).join('').replace(/…$/, '').replace(/\s+/g, '').length;
+          // a name cut to a few letters ("HB…") says nothing: leave it out
+          if (kept >= 5 && f.h >= least - 0.5 && f.w <= w + 0.5) text(f, x1 - f.w, y0 + (h - f.h) / 2, { name: true });
+        }
+      };
       const st = { bold: true, squeeze: CU ? SQ : Math.max(SQ, 0.72) }; // letters stay close to normal width
       const kR = emph === 'wholesale' ? 0.82 : 1, kW = emph === 'retail' ? 0.82 : 1;
       const rows = [R.r && { r: R.r, k: kR, right: false }, R.w && { r: R.w, k: kW, right: !!R.r }].filter(Boolean);
@@ -321,7 +358,10 @@
       barcodeAt(mm(1.4), vpad, W - mm(1.4), y - mm(0.6), null, true);
       fits.forEach((f, i) => {
         const x = rows.length === 1 ? pad + (avW - f.w) / 2 : rows[i].right ? W - pad - f.w : pad;
-        text(f, x, y, rt('', rows[i].r.k)); y += f.h + lg;
+        text(f, x, y, rt('', rows[i].r.k));
+        // the item name in the space the retail rate leaves on its line, right-aligned like the line below
+        if (i === 0 && rows.length > 1 && item.name) nameBeside(x + f.w + gap * 1.5, W - pad, y, f.h);
+        y += f.h + lg;
       });
       return out;
     }
